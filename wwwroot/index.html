@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Predicción de fallas en maquinaria industrial</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+ body{font-family:system-ui,sans-serif;margin:0;background:#0f172a;color:#e2e8f0}
+ header{padding:16px 24px;background:#1e293b}
+ main{display:grid;grid-template-columns:300px 1fr;gap:16px;padding:16px}
+ @media(max-width:800px){main{grid-template-columns:1fr}}
+ .card{background:#1e293b;border-radius:10px;padding:14px}
+ label{display:block;font-size:13px;margin-top:10px} input{width:100%}
+ button{margin-top:12px;padding:8px 12px;border:0;border-radius:6px;background:#38bdf8;color:#0f172a;font-weight:600;cursor:pointer}
+ .a{padding:8px;border-radius:6px;margin:6px 0;font-size:14px}
+ .critica{background:#7f1d1d}.advertencia{background:#78350f}.ok{background:#14532d}
+ .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px} @media(max-width:1100px){.grid{grid-template-columns:1fr}}
+ input[type=number]{background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:4px;padding:4px}
+</style></head><body>
+<header><h2 style="margin:0">Predicción de fallas en maquinaria industrial</h2>
+<small>EDO lineales · variables separables · segundo orden · Laplace</small></header>
+<main>
+ <aside class="card">
+  <h3>Simulación</h3>
+  <label>Carga: <b id="cv">100</b>%<input id="carga" type="range" min="20" max="150" value="100"></label>
+  <label>Daño inicial (0–1)<input id="dano" type="number" step="0.05" min="0" max="0.95" value="0"></label>
+  <label>Horizonte (h)<input id="horas" type="number" value="6000"></label>
+  <label>Frecuencia ω (rad/s)<input id="omega" type="number" value="40"></label>
+  <label>Fuerza de desbalance F0 (N)<input id="f0" type="number" value="60"></label>
+  <button onclick="simular()">Simular</button>
+  <hr style="border-color:#334155;margin:18px 0">
+  <h3>Registrar horas</h3>
+  <label>Horas operadas<input id="lh" type="number" value="100"></label>
+  <label>Carga (0.2–1.5)<input id="lc" type="number" step="0.1" value="1"></label>
+  <button onclick="registrar()">Registrar y predecir</button>
+  <p id="est" style="font-size:13px"></p>
+ </aside>
+ <section>
+  <div class="card"><h3>Alertas</h3><div id="alertas"></div>
+   <small id="info"></small></div>
+  <div class="grid" style="margin-top:16px">
+   <div class="card"><canvas id="c1"></canvas></div>
+   <div class="card"><canvas id="c2"></canvas></div>
+   <div class="card"><canvas id="c3"></canvas></div>
+   <div class="card"><canvas id="c4"></canvas></div>
+  </div>
+ </section>
+</main>
+<script>
+const $=id=>document.getElementById(id); const charts={};
+$('carga').oninput=()=>$('cv').textContent=$('carga').value;
+function draw(id,labels,sets,title,xt){
+  if(charts[id])charts[id].destroy();
+  charts[id]=new Chart($(id),{type:'line',data:{labels,datasets:sets.map(s=>({pointRadius:0,borderWidth:2,...s}))},
+   options:{plugins:{title:{display:true,text:title,color:'#e2e8f0'},legend:{labels:{color:'#e2e8f0'}}},
+    scales:{x:{title:{display:true,text:xt,color:'#94a3b8'},ticks:{color:'#94a3b8',maxTicksLimit:8}},y:{ticks:{color:'#94a3b8'}}}}});
+}
+function pintar(r,p){
+  const h=r.serie.map(s=>s.horas);
+  $('alertas').innerHTML=r.alertas.map(a=>`<div class="a ${a.nivel}">${a.mensaje}</div>`).join('');
+  $('info').textContent=`fn = ${r.frecNatural.toFixed(1)} rad/s · ζ = ${r.zeta.toFixed(3)}`;
+  draw('c1',h,[{label:'Daño D(t)',data:r.serie.map(s=>s.dano),borderColor:'#f97316'},
+     {label:'Umbral',data:h.map(()=>0.8),borderColor:'#ef4444',borderDash:[6,4]}],'Degradación (variables separables)','horas');
+  draw('c2',h,[{label:'Vibración RMS (mm/s)',data:r.serie.map(s=>s.vibRms),borderColor:'#38bdf8'},
+     {label:'Alerta',data:h.map(()=>4.5),borderColor:'#facc15',borderDash:[6,4]},
+     {label:'Crítico',data:h.map(()=>7.1),borderColor:'#ef4444',borderDash:[6,4]}],'Vibración (segundo orden)','horas');
+  draw('c3',h,[{label:'Temperatura (°C)',data:r.serie.map(s=>s.temp),borderColor:'#a78bfa'}],'Temperatura (EDO lineal 1er orden)','horas');
+  draw('c4',r.transitoria.map(s=>s.t),[{label:'x(t) mm',data:r.transitoria.map(s=>s.x),borderColor:'#34d399'}],'Respuesta al escalón (Laplace)','s');
+}
+async function simular(){
+  const p={carga:$('carga').value/100,danoInicial:+$('dano').value,horasSimular:+$('horas').value,omega:+$('omega').value,f0:+$('f0').value};
+  const r=await (await fetch('/api/simular',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(p)})).json();
+  pintar(r,p);
+}
+async function registrar(){
+  await fetch('/api/lecturas',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({horas:+$('lh').value,carga:+$('lc').value})});
+  const e=await (await fetch('/api/estado')).json();
+  $('est').textContent=`Horas totales: ${e.horasTotales} · Daño acumulado: ${e.danoAcumulado.toFixed(3)}`;
+  pintar(e.prediccion);
+}
+simular();
+</script></body></html>
